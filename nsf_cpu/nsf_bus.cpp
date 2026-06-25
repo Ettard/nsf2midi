@@ -164,6 +164,9 @@ void NsfBus::end_frame() {
 
 // ============================================================
 // APU State Tracker Implementation
+//
+// ** 已归档 ** — 寄存器追踪方案已被证明不可行（见 converter/nsf2midi.cpp
+//    头部的详细分析）。此代码保留作为参考。
 // ============================================================
 
 ApuStateTracker::ApuStateTracker() {
