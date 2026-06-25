@@ -170,6 +170,7 @@ private:
         bool sweep_negative = false;
         int  sweep_shift = 0;
         int  frames_active = 0;
+        int  last_midi_note = -1;  // dedup: only emit NOTE_ON on change
     };
 
     struct TriangleState {
@@ -179,6 +180,7 @@ private:
         int  linear_counter = 0;
         bool length_halt = false;
         int  frames_active = 0;
+        int  last_midi_note = -1;
     };
 
     struct NoiseState {
@@ -190,6 +192,8 @@ private:
         bool constant_volume = false;
         int  envelope_period = 0;
         int  frames_active = 0;
+        int  last_period = -1;
+        int  last_mode = -1;
     };
 
     struct DmcState {

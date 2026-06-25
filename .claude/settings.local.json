@@ -57,7 +57,17 @@
       "Bash(./nsf2nbs.exe -n 0 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o test_v1ok.nbs)",
       "Bash(./nsf2nbs.exe -n 0 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o final_test.nbs)",
       "Bash(./nsf2nbs.exe -n 0 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o ok.nbs)",
-      "Bash(./nsf2nbs.exe -n 0 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o ok2.nbs)"
+      "Bash(./nsf2nbs.exe -n 0 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o ok2.nbs)",
+      "Read(//e/Documents/Visual Studio 2017/Projects/**)",
+      "Bash(git submodule *)",
+      "Bash(g++ -std=c++11 -O2 nsf_cpu/main.cpp nsf_cpu/cpu_6502.cpp nsf_cpu/nsf_bus.cpp -I nsf_cpu -o nsf_cpu/nsf_cpu.exe)",
+      "Bash(g++ -std=c++11 -O2 converter/nsf2midi.cpp converter/midi_writer.cpp nsf_cpu/cpu_6502.cpp nsf_cpu/nsf_bus.cpp -I nsf_cpu -o converter/nsf2midi.exe)",
+      "Bash(g++ -std=c++11 -O2 converter/nsf2nbs.cpp converter/nbs_writer.cpp nsf_cpu/cpu_6502.cpp nsf_cpu/nsf_bus.cpp -I nsf_cpu -o converter/nsf2nbs.exe)",
+      "Bash(./nsf2midi.exe -n 2 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o fixed_03.mid)",
+      "Bash(./nsf2nbs.exe -n 2 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o fixed_03.nbs)",
+      "Bash(../nsf_cpu/nsf_cpu.exe -n 2 -f 60 --summary ../examples/Fire_Emblem_Gaiden.nsf)",
+      "Bash(./nsf_cpu/nsf_cpu.exe -n 0 -f 60 ../examples/Fire_Emblem_Gaiden.nsf)",
+      "Bash(./nsf_cpu.exe -n 0 -f 30 \"../examples/Fire_Emblem_Gaiden.nsf\")"
     ]
   }
 }

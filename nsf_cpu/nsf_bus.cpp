@@ -286,21 +286,28 @@ std::vector<MusicEvent> ApuStateTracker::process_write(const ApuWriteEvent& ev, 
             ps.length_index = (val >> 3) & 0x1F;
 
             if (ps.timer >= 8 && ps.timer <= 0x7FF) {
-                double freq = timer_to_freq(ps.timer, 16); // 16 = pulse divisor
-                int midi = freq_to_midi(freq);
-
-                auto me = make_event(MusicEventType::NOTE_ON, ct);
-                me.frequency = freq;
-                me.midi_note = midi;
-                me.timer = ps.timer;
-                me.length_index = ps.length_index;
-                me.volume = ps.volume;
-                me.duty = ps.duty;
-                me.constant_volume = ps.constant_volume;
-                events.push_back(me);
-
-                ps.active = true;
-                ps.frames_active = 0;
+                int midi = freq_to_midi(timer_to_freq(ps.timer, 16));
+                // Only emit NOTE_ON when pitch actually changes
+                if (midi != ps.last_midi_note) {
+                    // End previous note if active
+                    if (ps.active && ps.last_midi_note >= 0) {
+                        auto off = make_event(MusicEventType::NOTE_OFF, ct);
+                        off.midi_note = ps.last_midi_note;
+                        events.push_back(off);
+                    }
+                    auto me = make_event(MusicEventType::NOTE_ON, ct);
+                    me.frequency = timer_to_freq(ps.timer, 16);
+                    me.midi_note = midi;
+                    me.timer = ps.timer;
+                    me.length_index = ps.length_index;
+                    me.volume = ps.volume;
+                    me.duty = ps.duty;
+                    me.constant_volume = ps.constant_volume;
+                    events.push_back(me);
+                    ps.active = true;
+                    ps.frames_active = 0;
+                    ps.last_midi_note = midi;
+                }
             }
             break;
         }
@@ -330,18 +337,23 @@ std::vector<MusicEvent> ApuStateTracker::process_write(const ApuWriteEvent& ev, 
             triangle.length_index = (val >> 3) & 0x1F;
 
             if (triangle.timer >= 4 && triangle.timer <= 0x7FF) {
-                double freq = timer_to_freq(triangle.timer, 32); // 32 = triangle divisor
-                int midi = freq_to_midi(freq);
-
-                auto me = make_event(MusicEventType::NOTE_ON, ChannelType::TRIANGLE);
-                me.frequency = freq;
-                me.midi_note = midi;
-                me.timer = triangle.timer;
-                me.length_index = triangle.length_index;
-                events.push_back(me);
-
-                triangle.active = true;
-                triangle.frames_active = 0;
+                int midi = freq_to_midi(timer_to_freq(triangle.timer, 32));
+                if (midi != triangle.last_midi_note) {
+                    if (triangle.active && triangle.last_midi_note >= 0) {
+                        auto off = make_event(MusicEventType::NOTE_OFF, ChannelType::TRIANGLE);
+                        off.midi_note = triangle.last_midi_note;
+                        events.push_back(off);
+                    }
+                    auto me = make_event(MusicEventType::NOTE_ON, ChannelType::TRIANGLE);
+                    me.frequency = timer_to_freq(triangle.timer, 32);
+                    me.midi_note = midi;
+                    me.timer = triangle.timer;
+                    me.length_index = triangle.length_index;
+                    events.push_back(me);
+                    triangle.active = true;
+                    triangle.frames_active = 0;
+                    triangle.last_midi_note = midi;
+                }
             }
             break;
         }
@@ -381,14 +393,23 @@ std::vector<MusicEvent> ApuStateTracker::process_write(const ApuWriteEvent& ev, 
         case 3: // Length Counter
             noise.length_index = (val >> 3) & 0x1F;
             {
-                auto me = make_event(MusicEventType::NOTE_ON, ChannelType::NOISE);
-                me.length_index = noise.length_index;
-                me.noise_period = noise.period;
-                me.noise_mode = noise.mode;
-                me.volume = noise.volume;
-                events.push_back(me);
-                noise.active = true;
-                noise.frames_active = 0;
+                // Only emit NOTE_ON when period or mode changes
+                if (noise.period != noise.last_period || noise.mode != noise.last_mode) {
+                    if (noise.active) {
+                        auto off = make_event(MusicEventType::NOTE_OFF, ChannelType::NOISE);
+                        events.push_back(off);
+                    }
+                    auto me = make_event(MusicEventType::NOTE_ON, ChannelType::NOISE);
+                    me.length_index = noise.length_index;
+                    me.noise_period = noise.period;
+                    me.noise_mode = noise.mode;
+                    me.volume = noise.volume;
+                    events.push_back(me);
+                    noise.active = true;
+                    noise.frames_active = 0;
+                    noise.last_period = noise.period;
+                    noise.last_mode = noise.mode;
+                }
             }
             break;
         case 1: // Unused
