@@ -50,6 +50,7 @@ struct ConvertOptions {
     int max_frames;
     int silence;
     int frame_rate_hz;
+    int tempo_bpm;
 };
 
 // Clean filename: replace problematic chars
@@ -162,6 +163,7 @@ static bool convert_song(const std::vector<uint8_t>& rom_data,
     // Convert to MIDI
     MidiWriter midi;
     midi.set_frame_rate(opts.frame_rate_hz);
+    midi.set_tempo_bpm(opts.tempo_bpm);
     midi.add_program_change(0, 0, 80);
     midi.add_program_change(0, 1, 80);
     midi.add_program_change(0, 2, 89);
@@ -186,12 +188,12 @@ static bool convert_song(const std::vector<uint8_t>& rom_data,
             if (note < 0 || note > 127) continue;
             vel = (e.channel == ChannelType::TRIANGLE) ? 90 : vol_to_velocity(e.volume);
         }
-        int ts = e.frame;
-        int dur = e.length_index > 0 ? e.length_index : 50;
-        int td = (int)(dur * opts.frame_rate_hz / 1000.0 + 0.5);
-        if (td < 1) td = 1;
-        midi.add_note_on(ts, ch, note, vel);
-        midi.add_note_off(ts + td, ch, note, 0);
+        int tick_start = midi.frame_to_tick(e.frame);
+        int dur_ms = e.length_index > 0 ? e.length_index : 50;
+        int dur_tick = midi.ms_to_ticks(dur_ms);
+        if (dur_tick < 1) dur_tick = midi.ticks_per_frame();
+        midi.add_note_on (tick_start, ch, note, vel);
+        midi.add_note_off(tick_start + dur_tick, ch, note, 0);
         notes++;
     }
 
@@ -211,7 +213,8 @@ int main(int argc, char** argv) {
     int song_num  = 0;
     int max_frames = 300;
     int silence    = 300;
-    bool f_explicit = false;  // true if -f was explicitly provided
+    int tempo_bpm  = 150;
+    bool f_explicit = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -222,6 +225,7 @@ int main(int argc, char** argv) {
             printf("  -n N         Song number (0-indexed, default: 0)\n");
             printf("  -f N         Max frames (default: 300, or 99999 when -s is set)\n");
             printf("  -s N         Auto-stop after N silent frames (default: 300)\n");
+            printf("  -b N         Tempo BPM (default: 150)\n");
             printf("  -o FILE      Output .mid file (ignored in batch mode)\n");
             printf("  -h           This help\n");
             return 0;
@@ -234,6 +238,8 @@ int main(int argc, char** argv) {
             f_explicit = true;
         } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             silence = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc) {
+            tempo_bpm = atoi(argv[++i]);
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             outpath = argv[++i];
         } else if (argv[i][0] != '-') {
@@ -267,9 +273,10 @@ int main(int argc, char** argv) {
     if (frame_interval_us < 100 || frame_interval_us > 100000)
         frame_interval_us = 16666;
     ConvertOptions opts;
-    opts.max_frames   = max_frames;
-    opts.silence      = silence;
+    opts.max_frames    = max_frames;
+    opts.silence       = silence;
     opts.frame_rate_hz = (int)(1000000.0 / frame_interval_us + 0.5);
+    opts.tempo_bpm     = tempo_bpm;
 
     std::string base = clean_name(header.song_name);
 

@@ -67,7 +67,11 @@
       "Bash(./nsf2nbs.exe -n 2 -s 300 ../examples/Fire_Emblem_Gaiden.nsf -o fixed_03.nbs)",
       "Bash(../nsf_cpu/nsf_cpu.exe -n 2 -f 60 --summary ../examples/Fire_Emblem_Gaiden.nsf)",
       "Bash(./nsf_cpu/nsf_cpu.exe -n 0 -f 60 ../examples/Fire_Emblem_Gaiden.nsf)",
-      "Bash(./nsf_cpu.exe -n 0 -f 30 \"../examples/Fire_Emblem_Gaiden.nsf\")"
+      "Bash(./nsf_cpu.exe -n 0 -f 30 \"../examples/Fire_Emblem_Gaiden.nsf\")",
+      "Bash(./converter/nsf2midi.exe -n 1 -s 300 examples/Fire_Emblem_Gaiden.nsf -o /tmp/fixed_song2.mid)",
+      "Bash(g++ -std=c++11 -O2 converter/midi2nbs.cpp converter/midi_reader.cpp converter/nbs_writer.cpp -o converter/midi2nbs.exe)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
     ]
   }
 }
