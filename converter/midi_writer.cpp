@@ -9,7 +9,7 @@ MidiWriter::MidiWriter()
     , ticks_per_beat_(480)
     , ticks_per_frame_(20)
     , frame_rate_(60)
-    , us_per_beat_(400000)  // 150 BPM = 400000 μs/beat
+    , us_per_beat_(400000)  // 150 BPM = 400000 us/beat
 {
 }
 
@@ -88,7 +88,9 @@ void MidiWriter::write_event(std::vector<uint8_t>& buf, const MidiEvent& ev, int
     uint8_t status = (ev.type << 4) | (ev.channel & 0x0F);
     buf.push_back(status);
     buf.push_back(ev.note & 0x7F);
-    buf.push_back(ev.velocity & 0x7F);
+    // Program Change (0xC) and Channel Pressure (0xD) take only 1 data byte
+    if (ev.type != 0xC && ev.type != 0xD)
+        buf.push_back(ev.velocity & 0x7F);
 }
 
 bool MidiWriter::write(const std::string& filepath) {

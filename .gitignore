@@ -19,3 +19,4 @@ test_out/
 converter/test_*
 converter/fixed_*
 converter/python_ref*
+tmp/
