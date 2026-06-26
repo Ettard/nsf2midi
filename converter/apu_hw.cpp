@@ -510,7 +510,8 @@ double ApuHardware::get_freq(int ch) const {
     }
     case 2: {
         if (is_gated_triangle()) return 0.0;
-        return CPU_CLOCK / (32.0 * triangle.timer);
+        // NES standard: freq = cpu_clock / (32 * (timer + 1))
+        return CPU_CLOCK / (32.0 * (triangle.timer + 1));
     }
     case 3: {
         // Noise: return non-zero "presence" indicator for drum hits
@@ -570,10 +571,10 @@ int ApuHardware::freq_to_midi(double freq) {
 
 double ApuHardware::timer_to_freq(int timer, int ch) {
     if (ch == 2) {
-        // Triangle
-        return CPU_CLOCK / (32.0 * timer);
+        // NES standard: triangle freq = cpu_clock / (32 * (timer + 1))
+        return CPU_CLOCK / (32.0 * (timer + 1));
     } else {
-        // Pulse (ch 0,1) or Noise (ch 3: ignored)
+        // NES standard: pulse freq = cpu_clock / (16 * (timer + 1))
         return CPU_CLOCK / (16.0 * (timer + 1));
     }
 }

@@ -125,7 +125,28 @@ static bool load_nsf(const char* path, NsfHeader& hdr,
 }
 
 // ============================================================
-// Run INIT: call init_addr with A=song_num, run until RTS
+// VirtuaNES-style NSF player
+//
+// VirtuaNES uses a bootstrap in WRAM:
+//   $4700: JMP $4700       (sentinel — infinite loop)
+//   $4710: JSR InitAddr    (call INIT)
+//          JMP $4700       (return to sentinel)
+//   $4720: JSR PlayAddr    (call PLAY)
+//          JMP $4700
+//
+// We replicate this with stack-return-to-sentinel (0xFFF0).
+// Key VirtuaNES behaviors:
+//   - SP reset to $FF every PLAY frame
+//   - $4017 = $C0 disables frame IRQ (5-step mode)
+//   - RAM $0000-$1FFF cleared before INIT
+//   - One full frame of CPU cycles per PLAY call
+// ============================================================
+
+// CPU cycles per frame: NTSC NES = 29780.5 cycles/frame
+static const int CYCLES_PER_FRAME = 29781;
+
+// ============================================================
+// INIT: VirtuaNES-style
 // ============================================================
 static void nsf_init(Cpu6502& cpu, NsfBus& bus,
                      const NsfHeader& hdr, int song_num)
@@ -134,8 +155,15 @@ static void nsf_init(Cpu6502& cpu, NsfBus& bus,
     cpu.set_write_callback([&bus](uint16_t a, uint8_t d) { bus.write(a, d); });
     cpu.reset();
 
-    // Set up return address on stack: RTS will return to HALT_PC
-    cpu.set_SP(0xFD);
+    // VirtuaNES: clear RAM $0000-$1FFF before INIT
+    for (int a = 0; a < 0x2000; a++) bus.write(a, 0x00);
+
+    // VirtuaNES: APU setup before INIT
+    bus.write(0x4015, 0x0F);  // Enable Pulse1, Pulse2, Triangle, Noise
+    bus.write(0x4017, 0xC0);  // Disable frame IRQ (5-step mode)
+
+    // Set up return address on stack: RTS returns to HALT_PC
+    cpu.set_SP(0xFF); // VirtuaNES: SP starts at $FF
     cpu.push(0xFF);           // high byte of HALT_PC
     cpu.push(HALT_PC & 0xFF); // low byte  = 0xF0
     cpu.set_A((uint8_t)song_num);
@@ -145,9 +173,9 @@ static void nsf_init(Cpu6502& cpu, NsfBus& bus,
     printf("INIT: song=%d PC=$%04X SP=$%02X\n",
            song_num + 1, hdr.init_addr, cpu.get_SP());
 
-    // Run until we reach the sentinel address (RTS returns here)
+    // Run until we reach the sentinel
     uint32_t cycles = 0;
-    while (cycles < 1000000) {
+    while (cycles < 10000000) {
         if (cpu.get_PC() >= HALT_PC) break;
         cpu.clock();
         cycles++;
@@ -156,20 +184,24 @@ static void nsf_init(Cpu6502& cpu, NsfBus& bus,
 }
 
 // ============================================================
-// Run one PLAY frame: call play_addr, run until RTS
+// PLAY one frame: VirtuaNES-style (SP reset, full frame cycles)
 // ============================================================
 static void nsf_play_frame(Cpu6502& cpu, NsfBus& bus,
                            const NsfHeader& hdr)
 {
+    // VirtuaNES: reset SP to $FF every frame
+    cpu.set_SP(0xFF);
     cpu.push(0xFF);
     cpu.push(HALT_PC & 0xFF);
     cpu.set_PC(hdr.play_addr);
 
-    uint32_t cycles = 0;
-    while (cycles < MAX_CYCLES_PER_FRAME) {
+    // VirtuaNES: run for exactly one frame of CPU cycles (29781)
+    // Stop when engine RTS returns (VirtuaNES spins at $4700 sentinel, but
+    // our sentinel 0xFFF0 is in ROM area, so we can't safely spin there.
+    // APU timing is handled by clock_frame() after this.)
+    for (int c = 0; c < CYCLES_PER_FRAME; c++) {
         if (cpu.get_PC() >= HALT_PC) break;
         cpu.clock();
-        cycles++;
     }
 }
 
@@ -263,11 +295,8 @@ int main(int argc, char** argv) {
     // ============================================================
     ApuHardware apu;
 
-    // Standard NSF player: enable all audio channels ($4015 = $0F)
-    // Some engines write $4015 themselves, others rely on the player.
-    apu.write(0x4015, 0x0F);  // Pulse1 + Pulse2 + Triangle + Noise
-
     // Feed INIT writes (frame=-1) to APU hardware for initial state
+    // This includes $4015=$0F and $4017=$C0 written by nsf_init
     for (auto& w : bus.trace()) {
         if (w.frame == -1) {
             apu.write(w.address, w.value);
