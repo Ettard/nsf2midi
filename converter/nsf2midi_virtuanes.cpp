@@ -26,6 +26,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include <map>
 
 // ============================================================
 // Constants
@@ -239,7 +240,11 @@ int main(int argc, char** argv) {
     int song_num = 0;
     int max_frames = MAX_FRAMES;
     int target_bpm = 150;    // default BPM (can be overridden with -b)
+    int noise_instrument = 117; // GM instrument for noise channel (default: Melodic Tom)
+    int uniform_instrument = 0; // if set, override ALL channels to this instrument (0=off)
+    bool do_quantize = false;   // auto-BPM + grid quantization (opt-in, can distort)
     const char* timing_out = nullptr;  // timing log output path
+    const char* midi_out = nullptr;    // MIDI output path (optional)
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-n") == 0 && i + 1 < argc)
@@ -248,18 +253,28 @@ int main(int argc, char** argv) {
             max_frames = atoi(argv[++i]);
         else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc)
             target_bpm = atoi(argv[++i]);
+        else if (strcmp(argv[i], "-i") == 0 && i + 1 < argc)
+            noise_instrument = atoi(argv[++i]);
+        else if (strcmp(argv[i], "-I") == 0 && i + 1 < argc)
+            uniform_instrument = atoi(argv[++i]);
         else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc)
             timing_out = argv[++i];
+        else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc)
+            midi_out = argv[++i];
+        else if (strcmp(argv[i], "-Q") == 0)
+            do_quantize = true;
         else if (argv[i][0] != '-')
             filepath = argv[i];
     }
 
     if (!filepath) {
         fprintf(stderr,
-            "Usage: %s [-n song] [-f frames] [-b bpm] [-t timing.csv] <file.nsf>\n"
+            "Usage: %s [-n song] [-f frames] [-b bpm] [-i noise_inst] [-o out.mid] [-t timing.csv] <file.nsf>\n"
             "  -n song  : song number (0-indexed, default 0)\n"
             "  -f frames: max frames to simulate (default %d)\n"
             "  -b bpm   : target BPM for MIDI (default 150)\n"
+            "  -I inst  : override ALL channels to same GM instrument (for testing)\n"
+            "  -o midi  : output MIDI path (default: <nsf>_song<N>_inst<I>.mid)\n"
             "  -t csv   : write per-frame timing log for BPM analysis\n",
             argv[0], MAX_FRAMES);
         return 1;
@@ -317,11 +332,15 @@ int main(int argc, char** argv) {
     // Pulse1: Square Wave → GM 80 (Lead 1)
     // Pulse2: Square Wave → GM 80 (Lead 1)
     // Triangle: Bass → GM 38 (Synth Bass 1)
-    // Noise: Drums → GM 118 (Synth Drum) — regular channel, not ch10 Percussion
-    midi.add_program_change(0, 1, 80);   // P1: Square Lead
-    midi.add_program_change(0, 2, 80);   // P2: Square Lead
-    midi.add_program_change(0, 3, 38);   // TRI: Synth Bass 1
-    midi.add_program_change(0, 4, 118);  // NOI: Synth Drum (soft, pitched)
+    // Instruments: P1/P2/TRI unified (GM 80 Square Lead), NOI separate
+    int p1_inst = uniform_instrument ? uniform_instrument : 80;  // Square Lead
+    int p2_inst = uniform_instrument ? uniform_instrument : 80;  // Square Lead
+    int tri_inst = uniform_instrument ? uniform_instrument : 80; // Square Lead (was Bass 38, too muddy)
+    int noi_inst = uniform_instrument ? uniform_instrument : noise_instrument; // Melodic Tom
+    midi.add_program_change(0, 1, p1_inst);
+    midi.add_program_change(0, 2, p2_inst);
+    midi.add_program_change(0, 3, tri_inst);
+    midi.add_program_change(0, 4, noi_inst);
 
     // Per-channel tracking for note transitions
     // "Intended note": the last MIDI note produced when the channel was ungated.
@@ -333,7 +352,16 @@ int main(int argc, char** argv) {
     int silence_frames[4] = {0, 0, 0, 0};
     bool note_active[4] = {false, false, false, false};
     static const int SILENCE_THRESHOLD = 8; // ~133ms at 60fps — bridge short gaps
-    int note_count[4] = {0, 0, 0, 0};
+
+    // Collect raw note events for post-processing (quantization)
+    struct RawNoteEvent {
+        int frame;
+        int ch;       // 0-3 NES channel
+        int midi_note;
+        int velocity;
+        bool note_on;  // true=on, false=off
+    };
+    std::vector<RawNoteEvent> raw_events;
 
     // Per-frame timing log
     std::vector<FrameSnapshot> timing_log;
@@ -428,11 +456,13 @@ int main(int argc, char** argv) {
                 if (midi_note != last_midi_any[ch]) {
                     // Pitch changed (or first note)
                     if (note_active[ch]) {
-                        midi.add_note_off(tick, midi_channel(ch), last_midi[ch], 64);
+                        raw_events.push_back({frame, ch, last_midi[ch], 64, false});
                         events_this_frame++;
                     }
-                    midi.add_note_on(tick, midi_channel(ch), midi_note,
-                                     (int)(volume * 127.0 / 15.0 + 0.5));
+                    int velocity = (int)(volume * 127.0 / 15.0 + 0.5);
+                    // Noise channel: scale down to reduce volume
+                    if (ch == 3) velocity = (int)(velocity * 0.55);
+                    raw_events.push_back({frame, ch, midi_note, velocity, true});
                     events_this_frame++;
                     last_midi[ch] = midi_note;
                     note_active[ch] = true;
@@ -463,7 +493,7 @@ int main(int argc, char** argv) {
                 }
 
                 if (should_end && note_active[ch]) {
-                    midi.add_note_off(tick, midi_channel(ch), last_midi[ch], 64);
+                    raw_events.push_back({frame, ch, last_midi[ch], 64, false});
                     events_this_frame++;
                     note_active[ch] = false;
                     last_midi_any[ch] = -1;
@@ -493,32 +523,118 @@ int main(int argc, char** argv) {
     }
 
     // --- End of song: close any remaining notes ---
-    int end_tick = midi.frame_to_tick(max_frames + 1);
     for (int ch = 0; ch < 4; ch++) {
         if (note_active[ch]) {
-            midi.add_note_off(end_tick, midi_channel(ch), last_midi[ch], 64);
+            raw_events.push_back({max_frames, ch, last_midi[ch], 64, false});
             note_active[ch] = false;
+        }
+    }
+
+    // ============================================================
+    // Quantization: auto-detect BPM and snap to tempo grid
+    // ============================================================
+    int quantize_bpm = target_bpm;
+    int base_unit_frames = 0;
+
+    // Always auto-detect BPM
+    {
+        std::map<int, int> interval_hist;
+        int last_on_frame[4] = {-1, -1, -1, -1};
+
+        for (auto& ev : raw_events) {
+            if (ev.note_on) {
+                if (last_on_frame[ev.ch] >= 0) {
+                    int interval = ev.frame - last_on_frame[ev.ch];
+                    if (interval > 0) interval_hist[interval]++;
+                }
+                last_on_frame[ev.ch] = ev.frame;
+            }
+        }
+
+        if (!interval_hist.empty()) {
+            base_unit_frames = 0;
+            for (auto& p : interval_hist) {
+                if (p.second >= 3) { base_unit_frames = p.first; break; }
+            }
+            if (base_unit_frames == 0) base_unit_frames = interval_hist.begin()->first;
+
+            double wsum = base_unit_frames * interval_hist[base_unit_frames];
+            int wtotal = interval_hist[base_unit_frames];
+            for (int delta = -1; delta <= 1; delta += 2) {
+                int iv = base_unit_frames + delta;
+                if (interval_hist.count(iv) && interval_hist[iv] > wtotal * 0.3) {
+                    wsum += iv * interval_hist[iv];
+                    wtotal += interval_hist[iv];
+                }
+            }
+            double avg_interval = wsum / wtotal;
+            base_unit_frames = (int)(avg_interval + 0.5);
+            if (base_unit_frames < 2) base_unit_frames = 2;
+
+            double qsec = (base_unit_frames * 2.0) / FRAME_RATE;
+            quantize_bpm = (int)(60.0 / qsec + 0.5);
+            while (quantize_bpm < 50) quantize_bpm *= 2;
+            while (quantize_bpm > 200) quantize_bpm /= 2;
+
+            printf("\nBase=%d BPM=%d\n", base_unit_frames, quantize_bpm);
+
+            midi.set_tempo_bpm(quantize_bpm);
+            midi.set_frame_rate((int)FRAME_RATE);
+
+            if (do_quantize && base_unit_frames >= 2) {
+                int qc = 0;
+                for (auto& ev : raw_events) {
+                    int q = (int)((double)ev.frame / base_unit_frames + 0.5);
+                    int nf = q * base_unit_frames;
+                    if (nf != ev.frame) qc++;
+                    ev.frame = nf;
+                }
+                printf("Quantize: %d/%zu events snapped\n", qc, raw_events.size());
+            }
+        } else {
+            midi.set_tempo_bpm(target_bpm);
+            midi.set_frame_rate((int)FRAME_RATE);
+        }
+    }
+
+    // ============================================================
+    // Write MIDI from (possibly quantized) raw events
+    // ============================================================
+    for (auto& ev : raw_events) {
+        int tick = midi.frame_to_tick(ev.frame);
+        if (ev.note_on) {
+            midi.add_note_on(tick, midi_channel(ev.ch), ev.midi_note, ev.velocity);
+        } else {
+            midi.add_note_off(tick, midi_channel(ev.ch), ev.midi_note, 64);
         }
     }
 
     // ============================================================
     // Write MIDI file
     // ============================================================
-    // Build output filename from input + song number
-    std::string midi_path = filepath;
-    // Strip extension
-    size_t dot = midi_path.rfind('.');
-    size_t sep = midi_path.rfind('/');
-    if (sep == std::string::npos) sep = midi_path.rfind('\\');
-    std::string base = (dot != std::string::npos && dot > sep)
-        ? midi_path.substr(0, dot) : midi_path;
+    // Build base path from input filename
+    std::string base_path;
+    {
+        size_t dot = std::string(filepath).rfind('.');
+        size_t sep = std::string(filepath).rfind('/');
+        if (sep == std::string::npos) sep = std::string(filepath).rfind('\\');
+        base_path = (dot != std::string::npos && dot > sep)
+            ? std::string(filepath).substr(0, dot) : std::string(filepath);
+    }
 
-    char out_path[512];
-    snprintf(out_path, sizeof(out_path), "%s_song%d_route5.mid",
-             base.c_str(), song_num + 1);
+    // Build output filename
+    std::string midi_path;
+    if (midi_out) {
+        midi_path = midi_out;
+    } else {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s_song%d_inst%d.mid",
+                 base_path.c_str(), song_num + 1, noise_instrument);
+        midi_path = buf;
+    }
 
-    if (midi.write(out_path)) {
-        printf("\nMIDI written: %s\n", out_path);
+    if (midi.write(midi_path.c_str())) {
+        printf("\nMIDI written: %s\n", midi_path.c_str());
     } else {
         fprintf(stderr, "\nERROR: Failed to write MIDI file\n");
     }
@@ -530,7 +646,7 @@ int main(int argc, char** argv) {
     char auto_timing[512] = {0};
     if (!timing_path) {
         snprintf(auto_timing, sizeof(auto_timing), "%s_song%d_timing.csv",
-                 base.c_str(), song_num + 1);
+                 base_path.c_str(), song_num + 1);
         timing_path = auto_timing;
     }
 

@@ -139,18 +139,13 @@ void NsfBus::write(uint16_t addr, uint8_t data) {
         bank_reg[addr - 0x5FF8] = data;
         return;
     }
-    // ROM area ($8000–$FFFF): bankswitch by writing to ROM addresses
-    // Each address maps to a bank register via its 4KB window
-    if (addr >= 0x8000) {
-        int window = (addr - 0x8000) / 0x1000;  // 0..7
-        bank_reg[window] = data;
-        if (debug_trace) {
-            printf("  [BANK] $%04X ← $%02X → bank[%d]=%d (max=%d)\n",
-                   addr, data, window, data, max_bank - 1);
-        }
-        return;
-    }
-    // Other areas (WRAM $6000–$7FFF) — read-only unless mapped, ignore
+    // ROM area ($8000–$FFFF): writes are IGNORED for banking purposes.
+    // VirtuaNES MapperNSF::WriteLow only handles $5FF6-$5FFF for bankswitch;
+    // writes to $8000+ are no-ops (ROM is read-only).
+    // The old code treated these as bankswitches, which broke FE Gaiden song 1
+    // (PLAY routine writes $0E to $A000, incorrectly remapping bank window 2).
+    //
+    // WRAM $6000–$7FFF: also ignore (no FDS/WRAM in this NSF)
 }
 
 void NsfBus::begin_frame(int frame_num) {
