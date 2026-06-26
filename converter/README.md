@@ -116,4 +116,26 @@ Noise period (0-15) 映射到 MIDI 音高 78-48（F#5-C3）。音量降低至 55
 |------|------|------|
 | `converter/nsf2nbs.cpp` | NSF → Minecraft NBS | 独立工具 |
 | `converter/midi2nbs.cpp` | MIDI → NBS | 独立工具 |
-| `nsf_cpu/main.cpp` | CPU 模拟器测试 | 独立测试程序 |
+
+## 辅助项目
+
+### nsf_cpu/ — 6502 CPU 模拟器 + NSF 总线
+
+| 文件 | 转换流水线 | 说明 |
+|------|-----------|------|
+| `cpu_6502.h/.cpp` | ✓ 活跃 | 6502 CPU 模拟器，被 `nsf2midi_virtuanes` 链接使用 |
+| `nsf_bus.h/.cpp` | ✓ 活跃 | NSF 内存总线 (RAM/ROM/APU/bankswitch)，被 `nsf2midi_virtuanes` 链接使用 |
+| `main.cpp` | ✗ 独立 | CLI 入口，输出原始音乐事件到终端 (寄存器追踪方案，已归档) |
+| `README.md` | — | CPU 模拟器架构文档 |
+
+### nsf_parser/ — NSF 文件静态分析器
+
+| 文件 | 说明 |
+|------|------|
+| `nsf.h` | NSF 文件头结构体、APU 寄存器定义 |
+| `nsf.cpp` | NSF 加载 + **静态** APU 代码扫描 (扫描 ROM 中的 `STA $40xx` 指令) |
+| `main.cpp` | CLI: `-a` APU 分析, `--json` JSON 输出, `--hex-dump` ROM dump |
+| `CMakeLists.txt` | CMake 构建 |
+
+**不参与动态转换**。nsf_parser 通过扫描 ROM 中的 6502 机器码来检测 APU 寄存器访问，
+不执行 CPU 模拟。可用于快速查看 NSF 使用了哪些 APU 通道，但不能提取音乐事件。
